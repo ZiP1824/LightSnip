@@ -1,13 +1,65 @@
-"""Shared light theme for configuration, dialogs and application controls."""
+"""Application appearance, including custom Qt controls."""
 from pathlib import Path
+import re
 import sys
-from PySide6.QtCore import Qt,QPoint,QRect,QRectF,QSize
+from PySide6.QtCore import Qt,QPoint,QRect,QRectF,QSize,QObject
 from PySide6.QtGui import QColor,QGuiApplication,QPainter
-from PySide6.QtWidgets import (QComboBox,QFontComboBox,QStyledItemDelegate,QFrame,
+from PySide6.QtWidgets import (QApplication,QComboBox,QFontComboBox,QStyledItemDelegate,QFrame,
     QListView,QVBoxLayout,QAbstractItemView,QStyle,QProxyStyle)
 from shiboken6 import isValid
 
 ROOT=Path(getattr(sys,'_MEIPASS',Path(__file__).parent))
+THEME_KEY='system/theme'
+SYSTEM_THEME='跟随系统'
+THEMES={SYSTEM_THEME:Qt.ColorScheme.Unknown,'日间模式':Qt.ColorScheme.Light,'夜间模式':Qt.ColorScheme.Dark}
+
+
+def is_dark():
+    app=QApplication.instance()
+    return bool(app and app.property('lightSnipDark'))
+
+
+def theme_color(day,night):
+    return night if is_dark() else day
+
+
+def themed_style(widget,day,night):
+    widget._appearance_styles=(day,night)
+    widget.setStyleSheet(theme_color(day,night))
+
+
+class Appearance(QObject):
+    def __init__(self,app,mode):
+        super().__init__(app)
+        self.app=app
+        self.hints=app.styleHints()
+        self.hints.colorSchemeChanged.connect(self.refresh)
+        self.set_mode(mode)
+
+    def set_mode(self,mode):
+        self.scheme=THEMES.get(mode,Qt.ColorScheme.Unknown)
+        self.hints.setColorScheme(self.scheme)
+        self.refresh()
+
+    def refresh(self):
+        effective=self.hints.colorScheme() if self.scheme==Qt.ColorScheme.Unknown else self.scheme
+        dark=effective==Qt.ColorScheme.Dark
+        if self.app.property('lightSnipDark')==dark:return
+        self.app.setProperty('lightSnipDark',dark)
+        self.app.setStyleSheet(DARK_STYLE if dark else LIGHT_STYLE)
+        for widget in self.app.allWidgets():
+            if not isValid(widget):continue
+            styles=getattr(widget,'_appearance_styles',None)
+            if styles is not None:widget.setStyleSheet(styles[dark])
+            widget.update()
+
+
+def apply_appearance(mode):
+    app=QApplication.instance()
+    if hasattr(app,'lightSnipAppearance'):
+        app.lightSnipAppearance.set_mode(mode)
+    else:
+        app.lightSnipAppearance=Appearance(app,mode)
 
 
 class TooltipStyle(QProxyStyle):
@@ -16,7 +68,7 @@ class TooltipStyle(QProxyStyle):
         super().__init__('Fusion')
 
     def styleHint(self,hint,option=None,widget=None,returnData=None):
-        if hint==QStyle.StyleHint.SH_ToolTip_WakeUpDelay:return 2000
+        if hint==QStyle.StyleHint.SH_ToolTip_WakeUpDelay:return 500
         if hint==QStyle.StyleHint.SH_ToolTip_FallAsleepDelay:return 0
         return super().styleHint(hint,option,widget,returnData)
 
@@ -36,14 +88,15 @@ class _OptionDelegate(QStyledItemDelegate):
         painter.setRenderHint(QPainter.RenderHint.Antialiasing)
         painter.setPen(Qt.PenStyle.NoPen)
         if active and enabled:
-            painter.setBrush(QColor('#eaf2ff'))
+            painter.setBrush(QColor(theme_color('#eaf2ff','#253c5c')))
             painter.drawRoundedRect(option.rect.adjusted(0,1,0,-1),5,5)
         text_rect=option.rect.adjusted(10,0,-10,0)
         if not option.icon.isNull():
             option.icon.paint(painter,QRect(text_rect.left(),text_rect.center().y()-8,16,16))
             text_rect.adjust(24,0,0,0)
         painter.setFont(option.font)
-        painter.setPen(QColor('#a3afbf' if not enabled else '#216fdb' if active else '#263449'))
+        color=theme_color('#a3afbf','#78869a') if not enabled else theme_color('#216fdb','#9dc7ff') if active else theme_color('#263449','#e3eaf5')
+        painter.setPen(QColor(color))
         text=option.fontMetrics.elidedText(option.text,Qt.TextElideMode.ElideRight,text_rect.width())
         painter.drawText(text_rect,Qt.AlignmentFlag.AlignLeft|Qt.AlignmentFlag.AlignVCenter,text)
         painter.restore()
@@ -96,8 +149,8 @@ class _ComboPopup(QFrame):
             painter.fillRect(self.rect(),Qt.GlobalColor.transparent)
             painter.setCompositionMode(QPainter.CompositionMode.CompositionMode_SourceOver)
             painter.setRenderHint(QPainter.RenderHint.Antialiasing)
-            painter.setPen(QColor('#dce3ed'))
-            painter.setBrush(QColor('white'))
+            painter.setPen(QColor(theme_color('#dce3ed','#3b4860')))
+            painter.setBrush(QColor(theme_color('white','#222b39')))
             painter.drawRoundedRect(QRectF(self.rect()).adjusted(.5,.5,-.5,-.5),8,8)
 
     def choose(self,index):
@@ -176,7 +229,13 @@ QListWidget {background:white;border:0;outline:0;padding:16px 8px 0;}
 QListWidget::item {height:42px;padding:0 10px;border:0;border-radius:7px;color:#526176;}
 QListWidget::item:hover {background:#eff5ff;color:#2675dc;}
 QListWidget::item:selected {background:#3286ff;color:white;}
+QListWidget#annotationTextList {border:1px solid #dce3ed;border-radius:6px;padding:4px;}
+QListWidget#annotationTextList::item {padding:7px;}
+QListWidget#annotationTextList::item:hover,QListWidget#annotationTextList::item:selected {background:#eaf2ff;color:#216fdb;}
 QFrame#card {background:white;border:1px solid #e6ebf2;border-radius:11px;}
+QFrame#translationCard {background:white;border:1px solid #dce3ed;border-radius:5px;}
+QFrame#translationCard QLabel {font-size:14px;}
+QFrame#translationCard QToolButton {padding:3px;border-radius:3px;}
 QPushButton {background:white;border:1px solid #dce3ed;border-radius:7px;padding:7px 12px;min-height:18px;}
 QPushButton:hover {background:#f0f6ff;border-color:#a8c9fa;color:#236ed0;}
 QPushButton:pressed {background:#e4efff;border-color:#80b1fa;}
@@ -199,6 +258,7 @@ QLineEdit:disabled,QComboBox:disabled,QSpinBox:disabled {background:#f5f7fa;colo
 QKeySequenceEdit {border:0;background:transparent;padding:0;min-height:34px;}
 QKeySequenceEdit QLineEdit {border:1px solid #dce3ed;background:#f8fafd;border-radius:7px;padding:6px 10px;min-height:20px;}
 QTextEdit,QPlainTextEdit {padding:10px;}
+QPlainTextEdit#ocrText {border-radius:6px;padding:12px;font-size:14px;}
 QComboBox {background:#f8fafd;padding:5px 30px 5px 10px;min-height:20px;min-width:96px;}
 QComboBox::drop-down {subcontrol-origin:border;subcontrol-position:top right;width:28px;border:0;background:transparent;}
 QComboBox::down-arrow {image:url("$DOWN");width:12px;height:12px;}
@@ -234,6 +294,39 @@ QMenu::item {padding:7px 22px;border-radius:4px;}
 QMenu::item:selected {background:#eaf2ff;color:#216fdb;}
 QMenu::separator {height:1px;background:#e8edf4;margin:5px 7px;}
 QStatusBar {color:#7a879a;background:#f4f6fa;border:0;}
-QToolTip {background:#263449;color:white;border:0;border-radius:5px;padding:6px 8px;font-size:12px;}
+QToolTip {background:white;color:#263449;border:1px solid #cdd7e5;border-radius:5px;padding:6px 8px;font-size:12px;}
 QSplitter::handle {background:#e6ebf2;}
 '''.replace('$DOWN',(ROOT/'assets/ui/chevron-down.svg').as_posix()).replace('$UP',(ROOT/'assets/ui/chevron-up.svg').as_posix()).replace('$CHECK',(ROOT/'assets/ui/check-white.svg').as_posix())
+
+# Reuse the control geometry and states. Only the application palette changes.
+_NIGHT_COLORS={
+    'white':'#222b39',
+    '#263449':'#e3eaf5', '#28364b':'#e3eaf5', '#526176':'#b8c6d9',
+    '#7a879a':'#a7b6cb', '#a3afbf':'#8796ab', '#aab4c3':'#8796ab',
+    '#f4f6fa':'#181e28', '#f5f7fa':'#202736', '#f8fafd':'#1b2432',
+    '#e8edf4':'#303b4e', '#e6ebf2':'#343f52', '#dce3ed':'#3b4860',
+    '#e3e9f2':'#3b4860', '#e1e7ef':'#354054', '#e1e8f2':'#354054',
+    '#cdd7e5':'#52627b', '#f1f4f8':'#283243', '#aabbd1':'#6b7d97',
+    '#eff5ff':'#273a54', '#f0f6ff':'#2a3d59', '#e4efff':'#304866',
+    '#edf4ff':'#273a54', '#dfecff':'#304866', '#eaf2ff':'#253c5c',
+    '#dceaff':'#35547d', '#e7f0ff':'#2d4567', '#f6faff':'#283c58',
+    '#2675dc':'#a9ccff', '#236ed0':'#a9ccff', '#2474df':'#a9ccff',
+    '#216fdb':'#9dc7ff', '#234d8b':'#f2f6ff',
+    '#a8c9fa':'#536f94', '#80b1fa':'#6489b9', '#85b4fa':'#6489b9',
+    '#b7c9df':'#596c87', '#78aef9':'#81adf0',
+    '#3286ff':'#2665c7', '#2479f1':'#2d70d5', '#1869d9':'#2459af',
+}
+
+
+def _night_declaration(match):
+    prop,value=match.groups()
+    if prop=='color' and value=='white':value='#f2f6ff'
+    elif prop=='background' and value=='#263449':value='#303d51'
+    elif 'url(' not in value:
+        value=re.sub(r'#[0-9a-f]{6}\b|\bwhite\b',
+                     lambda color:_NIGHT_COLORS.get(color[0],color[0]),value)
+    return f'{prop}:{value}'
+
+
+DARK_STYLE=re.sub(r'([a-z-]+):([^;{}]+)(?=;|})',_night_declaration,LIGHT_STYLE)
+DARK_STYLE=DARK_STYLE.replace('/chevron-down.svg','/chevron-down-dark.svg').replace('/chevron-up.svg','/chevron-up-dark.svg')

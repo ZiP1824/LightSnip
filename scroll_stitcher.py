@@ -120,13 +120,18 @@ class ContentStitcher:
             self.valid=np.concatenate([self.valid,np.zeros((growth,w),bool)],axis=0)
         target=self.canvas[new_offset:end]
         known=self.valid[new_offset:end]
-        # If both observations are occluded, keep the latest coherent captured
-        # overlay rather than combining half a former footer with half a button.
+        # Keep the leading part of the overlap from the earlier view. Sticky
+        # headers, translucent backdrops and their shadows vary with the page
+        # underneath, so a per-pixel stationary mask cannot identify them all.
+        # The same seam works for reversed/transposed scrolling coordinates.
+        seam=(h-shift)//2
         fallback=fixed & (~known)
+        fallback[:seam]=False
         target[fallback]=frame[fallback]
-        # Prefer the latest unoccluded observation even in the overlap. This
-        # also clears temporary redraw artifacts once clean pixels are seen.
+        # Refresh the trailing overlap to recover content behind floating
+        # controls and replace transient redraw artifacts near the new edge.
         write=~fixed
+        write[:seam]=False
         target[write]=frame[write]
         known[write]=True
         # Unknown occluded pixels keep a captured fallback, never fabricated

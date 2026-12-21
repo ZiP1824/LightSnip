@@ -6,11 +6,11 @@ from ctypes import wintypes
 from PySide6.QtCore import Qt,QRect,QPoint,QSize,QTimer,QObject,Signal
 from PySide6.QtGui import QPainter,QColor,QPen,QRegion,QPixmap,QImage,QCursor
 from PySide6.QtWidgets import QWidget,QToolBar,QLabel,QComboBox,QFileDialog,QToolButton
-from ui_icons import lucide,TOOLBAR_STYLE,IconToolBar as QToolBar
+from ui_icons import lucide,TOOLBAR_STYLE,DARK_TOOLBAR_STYLE,IconToolBar as QToolBar
 from scroll_stitcher import ContentStitcher
 from annotation_tools import BORDER_WIDTH
 from file_names import choose_save_path,remember_saved_file
-from theme import ThemedComboBox
+from theme import ThemedComboBox,themed_style
 
 
 def send_region_wheel(point,delta,horizontal=False,expected_root=None):
@@ -169,6 +169,7 @@ class ScrollCapture(QWidget):
         self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
         self.setGeometry(screen.geometry())
         self.setAttribute(Qt.WidgetAttribute.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.parts=[]
         self.previous=None
@@ -198,9 +199,9 @@ class ScrollCapture(QWidget):
         self.transition_scheduled=False
         self.bar=QToolBar(self)
         self.bar.setMovable(False)
-        self.bar.setStyleSheet(TOOLBAR_STYLE)
+        themed_style(self.bar,TOOLBAR_STYLE,DARK_TOOLBAR_STYLE)
         self.bar.setIconSize(QSize(20,20))
-        self.bar.addAction(lucide('grip-vertical','#000000',14),'长截图选区')
+        self.bar.addAction(lucide('grip-vertical',size=14),'长截图选区')
         self.dimensions=QLabel()
         self.dimensions.setContentsMargins(4,0,6,0)
         self.bar.addWidget(self.dimensions)
@@ -221,7 +222,8 @@ class ScrollCapture(QWidget):
         self.bar.addAction(lucide('x'),'取消',self.cancel)
         self.bar.addAction(lucide('copy'),'复制长图',lambda:self.complete('copy'))
         self.preview=QLabel(self)
-        self.preview.setStyleSheet('background:white;border:2px solid #3286ff;')
+        themed_style(self.preview,'background:white;border:2px solid #3286ff;',
+                     'background:#222b39;border:2px solid #3286ff;')
         self.preview.setAlignment(Qt.AlignmentFlag.AlignTop|Qt.AlignmentFlag.AlignHCenter)
         self.tip=QLabel('在蓝框内滚动鼠标，即开始长截图',self)
         self.tip.setStyleSheet('background:#25272a;color:white;padding:5px 9px;border-radius:5px;font-size:12px;')
@@ -556,7 +558,7 @@ class ScrollCapture(QWidget):
         self.paused=True
         pix=array_pixmap(self.full_frame())
         if action=='save':
-            path=choose_save_path(self,'保存长截图','轻截长截图')
+            path=choose_save_path(self,'保存长截图')
             if not path:return
             if not pix.save(path,'PNG'):
                 self.tip.setText('保存失败，请选择其他目录')

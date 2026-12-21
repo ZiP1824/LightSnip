@@ -1,9 +1,13 @@
 import unittest
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import Mock,patch
 from PySide6.QtWidgets import QApplication,QWidget
-from PySide6.QtCore import Qt,QPoint,QCoreApplication,QEvent
+from PySide6.QtCore import Qt,QPoint,QCoreApplication,QEvent,QSettings
 from PySide6.QtGui import QColor
 from PySide6.QtTest import QTest
-from theme import ThemedComboBox,ThemedFontComboBox,LIGHT_STYLE
+from theme import ThemedComboBox,ThemedFontComboBox,LIGHT_STYLE,THEME_KEY,SYSTEM_THEME,apply_appearance,is_dark
+from ui_icons import lucide
 
 app=QApplication.instance() or QApplication([])
 
@@ -96,6 +100,56 @@ class PopupChecks(unittest.TestCase):
         self.assertEqual(font.currentText(),expected)
         self.assertEqual(font.currentFont().family(),expected)
         self.assertFalse(font.view().window().isVisible())
+
+    def test_appearance_setting_restyles_existing_widgets_and_persists(self):
+        from settings_ui import SettingsWindow
+        from app import Overlay
+        from PySide6.QtCore import QRect
+        from PySide6.QtGui import QPixmap
+        previous_scheme=app.styleHints().colorScheme()
+        previous_mode=getattr(getattr(app,'lightSnipAppearance',None),'scheme',Qt.ColorScheme.Unknown)
+        apply_appearance('日间模式')
+        self.addCleanup(app.styleHints().setColorScheme,previous_scheme if previous_mode!=Qt.ColorScheme.Unknown else Qt.ColorScheme.Unknown)
+        self.addCleanup(apply_appearance,SYSTEM_THEME if previous_mode==Qt.ColorScheme.Unknown else '夜间模式' if previous_mode==Qt.ColorScheme.Dark else '日间模式')
+        with TemporaryDirectory(dir=Path(__file__).parent) as folder:
+            settings=QSettings(str(Path(folder)/'settings.ini'),QSettings.Format.IniFormat)
+            controller=Mock()
+            controller.hotkeys.rebind.return_value=(True,'')
+            screen=app.primaryScreen()
+            frozen=QPixmap(screen.size())
+            frozen.fill(QColor('#a6c39b'))
+            overlay=Overlay(screen,frozen)
+            toolbar_style=overlay.bar.styleSheet()
+            icon=lucide('copy')
+            day_icon=icon.pixmap(20,20).toImage()
+            with patch('settings_ui.preferences',return_value=settings):
+                window=SettingsWindow(controller)
+                combo=window.bindings[THEME_KEY][0]
+                self.assertEqual(combo.currentText(),SYSTEM_THEME)
+                window.nav.setCurrentRow(0)
+                window.setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+                window.show()
+                combo.setCurrentText('夜间模式')
+                with patch('settings_ui.startup.set_enabled'):
+                    self.assertTrue(window.apply())
+                self.assertEqual(settings.value(THEME_KEY),'夜间模式')
+                self.assertTrue(is_dark())
+                self.assertNotEqual(overlay.bar.styleSheet(),toolbar_style)
+                self.assertNotEqual(icon.pixmap(20,20).toImage(),day_icon)
+                combo.view().window().setAttribute(Qt.WidgetAttribute.WA_DontShowOnScreen)
+                combo.showPopup()
+                popup=combo.view().window()
+                self.assertEqual(popup.grab().toImage().pixelColor(2,popup.height()//2),QColor('#222b39'))
+                combo.hidePopup()
+                reopened=SettingsWindow(controller)
+                self.assertEqual(reopened.bindings[THEME_KEY][0].currentText(),'夜间模式')
+                combo.setCurrentText('日间模式')
+                with patch('settings_ui.startup.set_enabled'):
+                    self.assertTrue(window.apply())
+                self.assertFalse(is_dark())
+                self.assertEqual(overlay.bar.styleSheet(),toolbar_style)
+                self.assertEqual(icon.pixmap(20,20).toImage(),day_icon)
+            overlay.close()
 
 
 if __name__=='__main__':unittest.main()

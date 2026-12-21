@@ -6,11 +6,11 @@ from PySide6.QtGui import QKeySequence
 from PySide6.QtWidgets import (QDialog,QWidget,QVBoxLayout,QHBoxLayout,QFormLayout,
     QLabel,QPushButton,QListWidget,QStackedWidget,QScrollArea,QFrame,QKeySequenceEdit,
     QCheckBox,QSpinBox,QComboBox,QLineEdit,QFileDialog,QMessageBox,QSlider,QListWidgetItem)
-from theme import LIGHT_STYLE,ThemedComboBox
+from theme import LIGHT_STYLE,SYSTEM_THEME,THEME_KEY,THEMES,ThemedComboBox,apply_appearance
 from ui_icons import lucide
 
-DEFAULT_KEYS={1:'Ctrl+Shift+1',2:'Ctrl+Shift+2',3:'Ctrl+Shift+3',4:'',5:'',6:'',7:'Ctrl+Shift+4',8:'F8'}
-ACTION_NAMES={1:'截图',2:'贴图',3:'文字翻译',4:'恢复上次关闭的贴图',5:'关闭所有贴图窗口',6:'隐藏/显示所有贴图窗口',7:'延时截图',8:'切换窗口边界识别（截图中）'}
+DEFAULT_KEYS={1:'Ctrl+Shift+1',2:'Ctrl+Shift+2',3:'Ctrl+Shift+3',4:'',5:'',6:'',7:'Ctrl+Shift+4',8:'F8',9:'Ctrl+Shift+5'}
+ACTION_NAMES={1:'截图',2:'贴图',3:'文字翻译',4:'恢复上次关闭的贴图',5:'关闭所有贴图窗口',6:'隐藏/显示所有贴图窗口',7:'延时截图',8:'切换窗口边界识别（截图中）',9:'解除所有贴图的鼠标穿透'}
 CAPTURE_ONLY_ACTIONS={8}
 
 
@@ -34,7 +34,6 @@ class SettingsWindow(QDialog):
     def __init__(self,controller):
         super().__init__(None)
         self.controller=controller
-        self.setStyleSheet(LIGHT_STYLE)
         self.setWindowTitle('轻截 配置')
         from app import icon
         self.setWindowIcon(icon())
@@ -92,7 +91,7 @@ class SettingsWindow(QDialog):
         self.nav.setCurrentRow(5)
 
     def page(self,name,widget):
-        item=QListWidgetItem(lucide(NAV_ICONS[name],'#64748b',18),name)
+        item=QListWidgetItem(lucide(NAV_ICONS[name],'#64748b',18,dark_color='#a7b6cb'),name)
         self.nav.addItem(item)
         scroll=QScrollArea()
         scroll.setWidgetResizable(True)
@@ -146,6 +145,7 @@ class SettingsWindow(QDialog):
     def system_page(self):
         f,l=self.card()
         l.addWidget(QLabel('常规'))
+        self.combo(l,'界面主题',THEME_KEY,SYSTEM_THEME,THEMES)
         self.autostart=self.checkbox(l,'开机自动启动','system/autostart',False)
         try:
             self.autostart.setChecked(startup.is_enabled())
@@ -199,10 +199,14 @@ class SettingsWindow(QDialog):
 
     def pin_page(self):
         f,l=self.card()
-        self.spin(l,'默认不透明度（%）','pin/opacity',100,20,100)
+        self.spin(l,'默认不透明度（%）','pin/opacity',100,10,100)
+        self.checkbox(l,'新贴图默认置顶','pin/top',True)
         self.checkbox(l,'贴图时同时复制到剪贴板','pin/copy',False)
         self.combo(l,'左键双击动作','pin/double','关闭',['关闭','恢复原始大小'])
-        l.addWidget(QLabel('滚轮缩放，右键可翻转、OCR、翻译、调节透明度。'))
+        note=QLabel('拖动四角或滚动滚轮缩放，按住 Ctrl 滚动滚轮调整不透明度。\n开启鼠标穿透后，可从托盘菜单或用配置的快捷键解除穿透。')
+        note.setWordWrap(True)
+        note.setObjectName('muted')
+        l.addWidget(note)
         l.addStretch()
         return f
 
@@ -227,7 +231,7 @@ class SettingsWindow(QDialog):
         note.setWordWrap(True)
         note.setObjectName('muted')
         l.addWidget(note)
-        l.addWidget(QLabel('文件名示例：轻截-20261106-153012-123456.png\n名称后附日期、时间和微秒，同一秒内连续截图也不会重名。\n截图选区按 Ctrl+S 快速保存；工具栏保存按钮可另存。'))
+        l.addWidget(QLabel('文件名示例：qingjie-20261106-153012.png\n时间保留到秒，重名时自动加 -2、-3 等序号。\n截图选区按 Ctrl+S 快速保存；工具栏保存按钮可另存。'))
         l.addStretch()
         return f
 
@@ -284,7 +288,7 @@ class SettingsWindow(QDialog):
 
     def about_page(self):
         f,l=self.card()
-        l.addWidget(QLabel('轻截 LightSnip 0.44'))
+        l.addWidget(QLabel('轻截 LightSnip 0.49'))
         developer=QLabel('开发者：ZiP1824')
         developer.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
         l.addWidget(developer)
@@ -313,7 +317,9 @@ class SettingsWindow(QDialog):
         self.stack.setCurrentIndex(n)
         for index in range(self.nav.count()):
             item=self.nav.item(index)
-            item.setIcon(lucide(NAV_ICONS[item.text()],'#ffffff' if index==n else '#64748b',18))
+            selected=index==n
+            item.setIcon(lucide(NAV_ICONS[item.text()],'#ffffff' if selected else '#64748b',
+                                18,dark_color=None if selected else '#a7b6cb'))
 
     def export_config(self):
         from file_names import save_directory
@@ -426,6 +432,7 @@ class SettingsWindow(QDialog):
             value=w.isChecked() if isinstance(w,QCheckBox) else w.value() if isinstance(w,(QSpinBox,QSlider)) else w.currentText()
             cfg.setValue(key,value)
         cfg.sync()
+        apply_appearance(str(cfg.value(THEME_KEY,SYSTEM_THEME)))
         self.detection_shortcut_label.setText(new.get(8,'') or '未设置')
         callback=getattr(self.controller,'set_window_detection',None)
         if callable(callback):callback(flag('capture/window_detection',True))

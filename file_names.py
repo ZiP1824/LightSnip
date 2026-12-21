@@ -1,11 +1,12 @@
 """Timestamped export names and exclusive creation for automatic screenshots."""
-from datetime import datetime,timedelta
+from collections import OrderedDict
+from datetime import datetime
 from pathlib import Path
 from threading import Lock
 from PySide6.QtCore import QObject,Signal,QCoreApplication
 
 _lock=Lock()
-_last_time=None
+_recent_sequences=OrderedDict()
 _location_events=None
 
 
@@ -30,7 +31,7 @@ def save_directory():
     return Path(value).expanduser().resolve() if value else default_save_directory()
 
 
-def choose_save_path(parent,title,prefix='轻截'):
+def choose_save_path(parent,title,prefix='qingjie'):
     from PySide6.QtWidgets import QFileDialog
     directory=save_directory()
     # A removed/unavailable folder falls back to the nearest existing parent.
@@ -53,21 +54,27 @@ def set_save_directory(directory):
     save_location_events().changed.emit(directory)
 
 
-def capture_filename(prefix='轻截',extension='.png',directory=None):
-    global _last_time
-    with _lock:
-        moment=datetime.now()
-        if _last_time is not None and moment<=_last_time:
-            moment=_last_time+timedelta(microseconds=1)
-        while True:
-            name=f'{prefix}-{moment:%Y%m%d-%H%M%S-%f}{extension}'
-            if directory is None or not (Path(directory)/name).exists():break
-            moment+=timedelta(microseconds=1)
-        _last_time=moment
+def capture_filename(prefix='qingjie',extension='.png',directory=None):
+    stem=f'{prefix}-{datetime.now():%Y%m%d-%H%M%S}'
+    if directory is not None:
+        folder=Path(directory)
+        name=stem+extension
+        sequence=2
+        while (folder/name).exists():
+            name=f'{stem}-{sequence}{extension}'
+            sequence+=1
         return name
 
+    # Callers without a destination cannot check files on disk.
+    key=(stem,extension)
+    with _lock:
+        sequence=_recent_sequences.pop(key,0)+1
+        _recent_sequences[key]=sequence
+        if len(_recent_sequences)>256:_recent_sequences.popitem(last=False)
+    return (stem if sequence==1 else f'{stem}-{sequence}')+extension
 
-def save_new_png(pixmap,directory,prefix='轻截'):
+
+def save_new_png(pixmap,directory,prefix='qingjie'):
     from PySide6.QtCore import QBuffer,QIODevice
     directory=Path(directory)
     directory.mkdir(parents=True,exist_ok=True)

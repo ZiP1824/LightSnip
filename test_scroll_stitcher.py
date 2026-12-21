@@ -6,6 +6,27 @@ from capture_tools import stitch_shift
 
 
 class ScrollChecks(unittest.TestCase):
+    def test_translucent_sticky_navigation_never_overwrites_cards(self):
+        # Two columns, large white gaps and a fixed bar with a changing backdrop.
+        page=np.full((1200,400,3),255,np.uint8)
+        for y in range(70,1100,145):
+            for x in (15,210):
+                page[y:y+102,x:x+50]=self.document[y:y+102,x:x+50]
+                cv2.putText(page,str(y+x),(x+60,y+30),0,.55,(25,25,25),1)
+        def view(offset):
+            frame=page[offset:offset+500].copy()
+            frame[:49]=cv2.addWeighted(frame[:49],.12,np.full_like(frame[:49],255),.88,0)
+            cv2.putText(frame,'Studio',(14,28),0,.65,(20,20,20),2)
+            for i in range(15):frame[49+i]=(frame[49+i].astype(float)*(1-(15-i)/255)).astype(np.uint8)
+            return frame
+        first=view(0)
+        stitcher=ContentStitcher(first)
+        for offset in range(25,701,25):
+            self.assertEqual(stitcher.append(view(offset)),25)
+        expected=page.copy()
+        expected[:64]=first[:64]
+        np.testing.assert_array_equal(stitcher.image(),expected)
+
     def setUp(self):
         self.document=np.random.default_rng(37).integers(0,256,(2600,400,3),dtype=np.uint8)
 

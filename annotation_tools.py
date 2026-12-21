@@ -3,8 +3,8 @@ from PySide6.QtCore import Qt,QPoint,QPointF,QRect,QSize,Signal,QEvent
 from PySide6.QtGui import QPainter,QPen,QBrush,QColor,QPolygonF,QPixmap,QIcon,QCursor,QFont
 from PySide6.QtWidgets import (QApplication,QFrame,QWidget,QVBoxLayout,QHBoxLayout,QLabel,QSlider,
     QToolButton,QMenu,QColorDialog,QPushButton,QWidgetAction,QFontComboBox,QComboBox,QListWidget)
-from ui_icons import lucide
-from theme import ThemedFontComboBox
+from ui_icons import lucide,monochrome_icon
+from theme import ThemedFontComboBox,themed_style
 
 ARROWS=['渐细箭头','实心箭头','双向实心箭头','开放箭头','双向开放箭头','两端端线','直线','圆点箭头']
 DASHES={'实线':Qt.PenStyle.SolidLine,'虚线':Qt.PenStyle.DashLine,'点线':Qt.PenStyle.DotLine,'点划线':Qt.PenStyle.DashDotLine,'双点划线':Qt.PenStyle.DashDotDotLine}
@@ -72,17 +72,17 @@ def sample_icon(kind,name):
         elif name=='圆角矩形':p.drawRoundedRect(QRect(32,4,32,20),6,6)
         else:p.drawRect(32,4,32,20)
     elif kind=='pen':
-        p.drawPixmap(36,2,lucide('highlighter' if name=='荧光笔' else 'pencil',size=24).pixmap(24,24))
+        p.drawPixmap(36,2,lucide('highlighter' if name=='荧光笔' else 'pencil','#000000',24).pixmap(24,24))
     elif kind=='mosaic':
         if name=='画笔涂抹':
-            p.drawPixmap(23,2,lucide('pencil',size=24).pixmap(24,24))
-            p.drawPixmap(50,5,lucide('pixel-mosaic',size=18).pixmap(18,18))
+            p.drawPixmap(23,2,lucide('pencil','#000000',24).pixmap(24,24))
+            p.drawPixmap(50,5,lucide('pixel-mosaic','#000000',18).pixmap(18,18))
         else:
             p.setPen(QPen(QColor('black'),1.5,Qt.PenStyle.DashLine))
             p.drawRect(27,3,40,22)
-            p.drawPixmap(39,6,lucide('pixel-mosaic',size=16).pixmap(16,16))
+            p.drawPixmap(39,6,lucide('pixel-mosaic','#000000',16).pixmap(16,16))
     p.end()
-    return QIcon(pix)
+    return pix
 
 
 class PreviewSelector(QToolButton):
@@ -97,20 +97,19 @@ class PreviewSelector(QToolButton):
         self.setCursor(Qt.CursorShape.ArrowCursor)
         self.setIconSize(QSize(78,24))
         self.setFixedSize(86,32)
-        self.setStyleSheet('QToolButton {background:#f0f1f3;border:0;border-radius:6px;padding:2px;} QToolButton:hover {background:#e2ebf8;} QToolButton::menu-indicator {image:none;width:0;}')
-        self.setIcon(sample_icon(kind,self.name))
+        style='QToolButton {background:#f0f1f3;border:0;border-radius:6px;padding:2px;} QToolButton:hover {background:#e2ebf8;} QToolButton::menu-indicator {image:none;width:0;}'
+        themed_style(self,style,style.replace('#f0f1f3','#303d51').replace('#e2ebf8','#405474'))
+        self.refresh_icon()
         menu=QMenu(self)
         menu.setCursor(Qt.CursorShape.ArrowCursor)
-        menu.setStyleSheet('QMenu {background:white;border:1px solid #d9dde3;border-radius:5px;padding:5px;}')
         for name in names:
             action=QWidgetAction(menu)
             preview=QToolButton(menu)
-            preview.setIcon(sample_icon(kind,name))
+            preview.setIcon(monochrome_icon(sample_icon(kind,name)))
             preview.setIconSize(QSize(88,24))
             preview.setFixedSize(106,34)
             preview.setToolTip(name)
             preview.setAccessibleName(name)
-            preview.setStyleSheet('QToolButton {background:white;border:0;border-radius:4px;} QToolButton:hover {background:#deebfc;}')
             def choose(_,value=name):
                 self.setCurrentText(value)
                 menu.close()
@@ -120,14 +119,15 @@ class PreviewSelector(QToolButton):
         self.setMenu(menu)
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
 
-    def setIcon(self,icon):
+    def refresh_icon(self):
         pix=QPixmap(78,24)
         pix.fill(Qt.GlobalColor.transparent)
         painter=QPainter(pix)
-        painter.drawPixmap(0,2,icon.pixmap(58,20))
-        painter.drawPixmap(64,7,lucide('chevron-down',size=10).pixmap(10,10))
+        sample=QIcon(sample_icon(self.kind,self.name))
+        painter.drawPixmap(0,2,sample.pixmap(58,20))
+        painter.drawPixmap(64,7,lucide('chevron-down','#000000',10).pixmap(10,10))
         painter.end()
-        super().setIcon(QIcon(pix))
+        self.setIcon(monochrome_icon(pix))
 
     def currentText(self):return self.name
 
@@ -135,7 +135,7 @@ class PreviewSelector(QToolButton):
         if name not in self.names or name==self.name:return
         self.name=name
         self.setToolTip(name)
-        self.setIcon(sample_icon(self.kind,name))
+        self.refresh_icon()
         self.currentTextChanged.emit(name)
 
 
@@ -190,7 +190,12 @@ class AnnotationOptions(QFrame):
         self.font_family='Microsoft YaHei UI'
         self.text_bold=False
         self.text_italic=False
-        self.setStyleSheet('QFrame {background:#fafafa;border:1px solid #d9dde3;border-radius:7px;} QLabel {border:0;background:transparent;font-size:12px;} QToolButton {border:0;border-radius:6px;background:#f0f1f3;padding:3px;} QToolButton:hover {background:#e0ebfa;} QSlider {border:0;} QSlider::groove:horizontal {height:4px;background:#dfe4eb;border-radius:2px;} QSlider::sub-page:horizontal {background:#3286ff;border-radius:2px;} QSlider::handle:horizontal {background:white;border:2px solid #3286ff;width:10px;margin:-5px 0;border-radius:6px;}')
+        style=('QFrame {background:#fafafa;border:1px solid #d9dde3;border-radius:7px;} '
+               'QLabel {border:0;background:transparent;font-size:12px;} '
+               'QToolButton {border:0;border-radius:6px;background:#f0f1f3;padding:3px;} '
+               'QToolButton:hover {background:#e0ebfa;}')
+        night=style.replace('#fafafa','#222b39').replace('#d9dde3','#3b4860')
+        themed_style(self,style,night.replace('#f0f1f3','#303d51').replace('#e0ebfa','#405474'))
         layout=QVBoxLayout(self)
         layout.setContentsMargins(8,6,8,6)
         layout.setSpacing(6)
@@ -210,6 +215,7 @@ class AnnotationOptions(QFrame):
         row.addWidget(self.mosaic_choice)
         self.fill_button=QToolButton()
         self.fill_button.setText('空心')
+        self.fill_button.setToolTip('切换空心或实心')
         self.fill_button.setCheckable(True)
         self.fill_button.toggled.connect(self.fill_changed)
         row.addWidget(self.fill_button)
@@ -228,7 +234,7 @@ class AnnotationOptions(QFrame):
         self.edit_text_button.setText('编辑文字 ▾')
         self.edit_text_button.setToolTip('从已添加的文字中选择一条进行修改')
         self.text_list=QListWidget(owner)
-        self.text_list.setStyleSheet('QListWidget {background:white;border:1px solid #cbd5e1;border-radius:6px;padding:4px;color:#243449;} QListWidget::item {padding:7px;} QListWidget::item:hover,QListWidget::item:selected {background:#e6f0ff;color:#172b4d;}')
+        self.text_list.setObjectName('annotationTextList')
         self.text_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.text_list.setCursor(Qt.CursorShape.ArrowCursor)
         self.text_list.itemClicked.connect(self.open_text_item)
@@ -237,6 +243,7 @@ class AnnotationOptions(QFrame):
         self.edit_text_button.clicked.connect(self.toggle_text_list)
         fonts.addWidget(self.edit_text_button)
         self.font_picker=ThemedFontComboBox()
+        self.font_picker.setToolTip('字体')
         self.font_picker.setFixedWidth(145)
         self.font_picker.setCurrentFont(QFont(self.font_family))
         self.font_picker.currentFontChanged.connect(lambda font:self.set_value('font_family',font.family()))
@@ -291,6 +298,7 @@ class AnnotationOptions(QFrame):
         box.setSpacing(4)
         box.addWidget(QLabel(label))
         control=QSlider(Qt.Orientation.Horizontal)
+        control.setToolTip(label)
         control.setRange(lo,hi)
         control.setValue(value)
         control.setFixedWidth(78)
@@ -320,12 +328,10 @@ class AnnotationOptions(QFrame):
 
     def choose_arrow(self,name):
         self.arrow_style=name
-        self.arrow_button.setIcon(sample_icon('arrow',name))
         self.owner.tool('箭头')
 
     def choose_dash(self,name):
         self.dash_name=name
-        self.dash_button.setIcon(sample_icon('dash',name))
         self.apply()
 
     def choose_mosaic(self,name):

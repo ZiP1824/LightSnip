@@ -65,10 +65,13 @@ class CaptureCountdown(QObject):
         outer.setContentsMargins(14, 14, 14, 20)
         card = QFrame()
         card.setObjectName('countdownCard')
-        card.setStyleSheet('QFrame#countdownCard {background:#ffffff;border:1px solid #c4c9df;border-radius:12px;} '
+        from theme import themed_style
+        style = ('QFrame#countdownCard {background:#ffffff;border:1px solid #c4c9df;border-radius:12px;} '
                           'QLabel {background:transparent;border:0;color:#263449;font-size:12px;} '
                           'QLabel#seconds {font-size:36px;font-weight:700;color:#6059da;} '
                           'QLabel#hint {font-size:11px;color:#475569;}')
+        night = style.replace('#ffffff','#222b39').replace('#c4c9df','#3b4860').replace('#263449','#e3eaf5')
+        themed_style(card,style,night.replace('#6059da','#b6b0ff').replace('#475569','#b8c6d9'))
         self.shadow = QGraphicsDropShadowEffect(card)
         self.shadow.setBlurRadius(20)
         self.shadow.setOffset(0, 4)

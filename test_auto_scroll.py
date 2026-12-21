@@ -211,7 +211,7 @@ class AutoScrollChecks(unittest.TestCase):
         for button in c.bar.findChildren(QToolButton):
             if not button.icon().isNull():self.assertTrue(button.toolTip())
         style=TooltipStyle()
-        self.assertEqual(style.styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay),2000)
+        self.assertEqual(style.styleHint(QStyle.StyleHint.SH_ToolTip_WakeUpDelay),500)
         self.assertEqual(style.styleHint(QStyle.StyleHint.SH_ToolTip_FallAsleepDelay),0)
 
     def test_live_mask_has_only_translucent_shading_after_frozen_cover(self):

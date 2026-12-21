@@ -11,15 +11,16 @@ from file_names import choose_save_path,remember_saved_file,save_directory,save_
 from PySide6.QtCore import (Qt, QPoint, QPointF, QEvent, QRect, QSize, QTimer, Signal, QObject,
                             QRunnable, QThreadPool, QBuffer, QIODevice, QAbstractNativeEventFilter)
 from PySide6.QtGui import (QPixmap, QImage, QPainter, QColor, QPen, QFont, QIcon, QAction, QMouseEvent,
-                           QKeySequence, QShortcut, QPolygon,QCursor,QTextDocument)
+                           QKeySequence, QShortcut, QPolygon,QCursor,QTextDocument,QRegion)
 from PySide6.QtWidgets import (QApplication, QWidget, QMainWindow, QLabel,
     QPushButton, QVBoxLayout, QHBoxLayout, QGridLayout, QFrame, QScrollArea,
     QToolBar, QFileDialog, QMessageBox, QInputDialog, QColorDialog, QSpinBox,
-    QDialog, QTextEdit, QPlainTextEdit, QComboBox, QSplitter, QSystemTrayIcon, QMenu)
+    QDialog, QTextEdit, QPlainTextEdit, QComboBox, QSplitter, QSystemTrayIcon, QMenu, QToolButton, QWidgetAction, QSlider)
 from services import recognize, translate
 from delayed_capture import CaptureCountdown
-from settings_ui import preferences, flag, keys, LIGHT_STYLE, SettingsWindow,CAPTURE_ONLY_ACTIONS
-from ui_icons import lucide, TOOLBAR_STYLE,IconToolBar as QToolBar
+from settings_ui import preferences, flag, keys, SettingsWindow,CAPTURE_ONLY_ACTIONS
+from theme import LIGHT_STYLE,SYSTEM_THEME,THEME_KEY,TooltipStyle,apply_appearance,themed_style
+from ui_icons import lucide, TOOLBAR_STYLE,DARK_TOOLBAR_STYLE,IconToolBar as QToolBar
 from annotation_tools import AnnotationOptions,SelectionBorder,draw_arrow,tool_cursor,badge_icon,BORDER_WIDTH
 from theme import ThemedComboBox
 from window_detection import snapshot_windows
@@ -146,7 +147,8 @@ class OcrImageView(QScrollArea):
         self.source.setDevicePixelRatio(1)
         self.setFrameShape(QFrame.Shape.NoFrame)
         self.setAlignment(Qt.AlignmentFlag.AlignHCenter|Qt.AlignmentFlag.AlignTop)
-        self.setStyleSheet('QScrollArea {background:#f0f2f5;border:1px solid #dedfe3;border-radius:6px;}')
+        themed_style(self,'QScrollArea {background:#f0f2f5;border:1px solid #dedfe3;border-radius:6px;}',
+                     'QScrollArea {background:#1b2432;border:1px solid #3b4860;border-radius:6px;}')
         self.image=QLabel()
         self.image.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.image.setMargin(12)
@@ -172,7 +174,6 @@ class OcrDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle('轻截 · 文字识别')
         self.setWindowIcon(icon())
-        self.setStyleSheet(LIGHT_STYLE)
         self.resize(980,620)
         self.setMinimumSize(720,420)
         self.jobs=[]
@@ -187,7 +188,7 @@ class OcrDialog(QDialog):
         self.text.setAccessibleName('识别文字')
         self.text.setPlaceholderText('正在识别截图中的文字…')
         self.text.setReadOnly(True)
-        self.text.setStyleSheet('QPlainTextEdit {background:white;color:#24272c;border:1px solid #dedfe3;border-radius:6px;padding:12px;font-size:14px;selection-background-color:#cfe3ff;}')
+        self.text.setObjectName('ocrText')
         for title,content in [('截图',self.preview),('识别文字',self.text)]:
             pane=QWidget()
             column=QVBoxLayout(pane)
@@ -437,7 +438,9 @@ class Canvas(QWidget):
         self.cursor_badge.setFixedSize(22,22)
         self.cursor_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.cursor_badge.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.cursor_badge.setStyleSheet('background:rgba(255,255,255,230);border:1px solid #cbd2da;border-radius:4px;')
+        themed_style(self.cursor_badge,
+                     'background:rgba(255,255,255,230);border:1px solid #cbd2da;border-radius:4px;',
+                     'background:rgba(34,43,57,230);border:1px solid #52627b;border-radius:4px;')
         self.cursor_badge.hide()
 
     def pixmap(self):
@@ -929,78 +932,269 @@ class Canvas(QWidget):
         return QPoint(round(pos.x()*self.image.width()/self.width()),round(pos.y()*self.image.height()/self.height()))
 
 
-class Pin(QLabel):
-    def __init__(self, pix, controller=None):
-        super().__init__(None, Qt.WindowType.FramelessWindowHint | Qt.WindowType.WindowStaysOnTopHint | Qt.WindowType.Tool)
-        self.original = pix
+class Pin(QWidget):
+    SHADOW_MARGIN = 7
+
+    def __init__(self, pix, controller=None, anchor=None):
+        flags=Qt.WindowType.FramelessWindowHint | Qt.WindowType.Tool
+        if flag('pin/top',True):flags |= Qt.WindowType.WindowStaysOnTopHint
+        super().__init__(None,flags)
         self.controller=controller
         self.closed_by_user=False
+        self.original=QPixmap(pix)
         self.original.setDevicePixelRatio(1)
-        self.scale = min(1.0, 700/max(pix.width(),pix.height()))
-        self.offset = None
-        self.setWindowOpacity(preferences().value('pin/opacity',100,type=int)/100)
-        self.refresh()
-        self.setToolTip('拖动移动 · 滚轮缩放 · 双击关闭 · 右键菜单')
+        self.base=anchor.size() if anchor is not None else self.original.size()
+        self.scale=1.0 if anchor is not None else min(1.0,700/max(1,self.base.width(),self.base.height()))
+        # A stitched image can initially fit at less than 10%. Keep that zoom reachable.
+        self.min_zoom=max(1,min(10,math.floor(self.scale*100)))
+        self.drag=None
+        self.hover=False
+        self.passthrough=False
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setMouseTracking(True)
+        self.setAttribute(Qt.WidgetAttribute.WA_AlwaysShowToolTips)
+        self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        self.set_opacity(preferences().value('pin/opacity',100,type=int))
+        self.top_button=self.control('pin','置顶',self.toggle_top)
+        self.top_button.setCheckable(True)
+        self.sync_top()
+        self.close_button=self.control('x','关闭贴图',self.close)
+        if anchor is not None:
+            self.setGeometry(anchor.adjusted(-self.SHADOW_MARGIN,-self.SHADOW_MARGIN,self.SHADOW_MARGIN,self.SHADOW_MARGIN))
+        else:
+            self.refresh()
         self.show()
 
+    def control(self,name,tip,fn):
+        button=QToolButton(self)
+        button.setFixedSize(26,26)
+        button.setIcon(lucide(name))
+        button.setToolTip(tip)
+        button.clicked.connect(fn)
+        css='QToolButton{background:%s;border:1px solid %s;border-radius:6px;} QToolButton:checked{background:%s;} QToolButton:hover{border:1px solid #3286ff;}'
+        themed_style(button,css%('white','#cdd7e5','#dceaff'),css%('#222b39','#52627b','#35547d'))
+        button.hide()
+        return button
+
+    def sync_top(self):
+        top=bool(self.windowFlags() & Qt.WindowType.WindowStaysOnTopHint)
+        self.top_button.setChecked(top)
+        self.top_button.setToolTip('取消置顶' if top else '置顶')
+
+    def change_flag(self,option,enabled):
+        # Qt recreates the native window when these flags change.
+        rect=self.geometry()
+        visible=self.isVisible()
+        self.drag=None
+        self.set_hover(False)
+        self.setWindowFlag(option,enabled)
+        self.setGeometry(rect)
+        if visible:self.show()
+
+    def toggle_top(self):
+        option=Qt.WindowType.WindowStaysOnTopHint
+        self.change_flag(option,not bool(self.windowFlags() & option))
+        self.sync_top()
+
+    def set_passthrough(self,enabled):
+        if enabled==self.passthrough:return
+        self.passthrough=enabled
+        self.change_flag(Qt.WindowType.WindowTransparentForInput,enabled)
+
+    def set_hover(self,active):
+        self.hover=active and not self.passthrough
+        self.place_controls()
+        self.update()
+
+    def image_rect(self):
+        margin = self.SHADOW_MARGIN
+        return self.rect().adjusted(margin, margin, -margin, -margin)
+
+    def place_controls(self):
+        image = self.image_rect()
+        room = self.hover and image.height() >= 46 and self.drag is None
+        for i, button in enumerate((self.close_button,self.top_button)):
+            x = image.width() - 36 - 30*i
+            button.move(image.x() + x, image.y() + 10)
+            button.setVisible(room and x >= 10)
+
+    def resizeEvent(self,event):
+        self.place_controls()
+
+    def enterEvent(self,event):
+        self.set_hover(self.image_rect().contains(event.position().toPoint()))
+
+    def leaveEvent(self,event):
+        self.set_hover(False)
+
+    def paintEvent(self,event):
+        image = self.image_rect()
+        with QPainter(self) as painter:
+            painter.save()
+            painter.setClipRegion(QRegion(self.rect()).subtracted(QRegion(image)))
+            painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+            painter.setPen(Qt.PenStyle.NoPen)
+            # Layer translucent shapes to soften the shadow away from the edge.
+            for spread, alpha in ((6, 3), (5, 4), (4, 6), (3, 8), (2, 11), (1, 16)):
+                painter.setBrush(QColor(0, 0, 0, alpha))
+                painter.drawRoundedRect(image.adjusted(-spread, 1-spread, spread, 1+spread), spread, spread)
+            painter.restore()
+            painter.setRenderHint(QPainter.RenderHint.SmoothPixmapTransform)
+            painter.drawPixmap(image, self.original)
+            painter.setPen(QColor('#77b6ff' if self.hover else '#76a4df'))
+            painter.drawRect(image.adjusted(0, 0, -1, -1))
+            if self.hover:
+                painter.setClipRect(image)
+                for corner in (image.topLeft(), image.topRight(), image.bottomLeft(), image.bottomRight()):
+                    painter.fillRect(QRect(corner-QPoint(4,4),QSize(9,9)),QColor('#3286ff'))
+
     def refresh(self):
-        scaled = self.original.scaled(self.original.size()*self.scale, Qt.AspectRatioMode.KeepAspectRatio, Qt.TransformationMode.SmoothTransformation)
-        self.setPixmap(scaled)
-        self.resize(scaled.size())
+        image_size = (self.base*self.scale).expandedTo(QSize(1,1))
+        margin_size = self.SHADOW_MARGIN * 2
+        self.resize(image_size + QSize(margin_size, margin_size))
+        self.update()
 
-    def mousePressEvent(self, e):
-        if e.button() == Qt.MouseButton.LeftButton:
-            self.offset = e.globalPosition().toPoint() - self.pos()
+    def zoom(self,percent,point=None):
+        old = self.image_rect()
+        point = old.center() if point is None else point
+        fixed = self.pos() + point
+        offset = point - old.topLeft()
+        self.scale = max(self.min_zoom,min(400,percent))/100
+        self.refresh()
+        image = self.image_rect()
+        scaled = QPoint(round(offset.x()*image.width()/old.width()),
+                        round(offset.y()*image.height()/old.height()))
+        self.move(fixed - image.topLeft() - scaled)
 
-    def mouseMoveEvent(self, e):
-        if self.offset is not None and e.buttons() & Qt.MouseButton.LeftButton:
-            self.move(e.globalPosition().toPoint()-self.offset)
+    def set_opacity(self,percent):
+        self.opacity=max(10,min(100,percent))
+        self.setWindowOpacity(self.opacity/100)
 
-    def mouseReleaseEvent(self, e):
-        self.offset = None
+    def corner(self,p):
+        image = self.image_rect()
+        p -= image.topLeft()
+        dx = min(9,image.width()//4)
+        dy = min(9,image.height()//4)
+        if dx <= p.x() < image.width()-dx or dy <= p.y() < image.height()-dy:return None
+        return (-1 if p.x()<dx else 1,-1 if p.y()<dy else 1)
 
-    def mouseDoubleClickEvent(self, e):
+    def mousePressEvent(self,e):
+        if e.button()==Qt.MouseButton.LeftButton and self.image_rect().contains(e.position().toPoint()):
+            self.drag=(self.corner(e.position().toPoint()),e.globalPosition().toPoint(),self.geometry())
+            self.place_controls()
+
+    def mouseMoveEvent(self,e):
+        if self.drag is None:
+            point = e.position().toPoint()
+            on_image = self.image_rect().contains(point)
+            if self.hover != on_image:self.set_hover(on_image)
+            if not on_image:
+                self.unsetCursor()
+                return
+            corner=self.corner(point)
+            self.setCursor(Qt.CursorShape.SizeAllCursor if not corner else
+                           Qt.CursorShape.SizeFDiagCursor if corner[0]==corner[1] else Qt.CursorShape.SizeBDiagCursor)
+            return
+        corner,start,r=self.drag
+        delta=e.globalPosition().toPoint()-start
+        if not corner:
+            self.move(r.topLeft()+delta)
+            return
+        sx,sy=corner
+        w,h=self.base.width(),self.base.height()
+        # Project the pointer movement onto the diagonal, keeping the opposite corner fixed.
+        margin_size = self.SHADOW_MARGIN * 2
+        scale = ((r.width()-margin_size+sx*delta.x())*w+
+                 (r.height()-margin_size+sy*delta.y())*h)/(w*w+h*h)
+        self.scale=max(self.min_zoom/100,min(4.,scale))
+        self.refresh()
+        self.move(r.x()+(r.width()-self.width() if sx<0 else 0),
+                  r.y()+(r.height()-self.height() if sy<0 else 0))
+
+    def mouseReleaseEvent(self,e):
+        self.drag=None
+        self.place_controls()
+
+    def mouseDoubleClickEvent(self,e):
+        if e.button()!=Qt.MouseButton.LeftButton or not self.image_rect().contains(e.position().toPoint()):return
         if str(preferences().value('pin/double','关闭'))=='恢复原始大小':
-            self.scale=1
-            self.refresh()
+            self.original_size()
         else:self.close()
 
-    def wheelEvent(self, e):
-        self.scale = min(4, max(0.1, self.scale*(1.1 if e.angleDelta().y()>0 else 1/1.1)))
-        self.refresh()
+    def wheelEvent(self,e):
+        if self.drag or not self.image_rect().contains(e.position().toPoint()) or not e.angleDelta().y():return
+        step=1 if e.angleDelta().y()>0 else -1
+        if e.modifiers() & Qt.KeyboardModifier.ControlModifier:
+            self.set_opacity(self.opacity+5*step)
+        else:
+            self.zoom(self.scale*100*1.1**step,e.position().toPoint())
 
-    def contextMenuEvent(self, e):
-        menu = QMenu(self)
-        menu.addAction('复制图片', lambda: QApplication.clipboard().setPixmap(self.original))
+    def slider_row(self,menu,title,maximum,value,callback,minimum=10):
+        row=QWidget(menu)
+        layout=QHBoxLayout(row)
+        layout.setContentsMargins(12,5,12,5)
+        layout.addWidget(QLabel(title))
+        slider=QSlider(Qt.Orientation.Horizontal,row)
+        slider.setRange(minimum,maximum)
+        slider.setValue(value)
+        slider.setFixedWidth(126)
+        slider.setAccessibleName(title)
+        layout.addWidget(slider)
+        label=QLabel(f'{value}%')
+        label.setFixedWidth(40)
+        layout.addWidget(label)
+        slider.valueChanged.connect(lambda n:label.setText(f'{n}%'))
+        slider.valueChanged.connect(callback)
+        action=QWidgetAction(menu)
+        action.setDefaultWidget(row)
+        menu.addAction(action)
+
+    def pin_menu(self):
+        menu=QMenu(self)
+        menu.addAction(lucide('pin'),self.top_button.toolTip(),self.toggle_top)
+        self.slider_row(menu,'不透明度',100,self.opacity,self.set_opacity)
+        self.slider_row(menu,'缩放比例',400,round(100*self.scale),self.zoom,self.min_zoom)
+        menu.addAction('恢复原始大小',self.original_size)
+        hotkeys=getattr(self.controller,'hotkeys',None)
+        shortcut=hotkeys.current.get(9,'') if hotkeys else ''
+        hint=f'{shortcut} 解除' if shortcut else '托盘菜单解除'
+        menu.addAction(f'鼠标穿透（{hint}）',lambda:self.set_passthrough(True))
+        menu.addSeparator()
+        menu.addAction(lucide('copy'),'复制图片',lambda:QApplication.clipboard().setPixmap(self.original))
+        menu.addAction(lucide('download'),'保存图片',self.save)
         menu.addAction(lucide('scan-letter-a'),'文字识别',self.open_text)
         menu.addAction(lucide('languages'),'翻译',self.open_translation)
         menu.addAction('水平翻转',lambda:self.flip(True))
         menu.addAction('垂直翻转',lambda:self.flip(False))
-        menu.addAction('恢复原始大小',self.original_size)
         menu.addSeparator()
-        menu.addAction('透明度 60%', lambda: self.setWindowOpacity(0.6))
-        menu.addAction('透明度 100%', lambda: self.setWindowOpacity(1))
-        menu.addAction('保存图片',self.save)
-        menu.addAction('关闭', self.close)
-        menu.exec(e.globalPos())
+        menu.addAction(lucide('x'),'关闭贴图',self.close)
+        return menu
+
+    def contextMenuEvent(self,e):
+        if not self.image_rect().contains(e.pos()):return
+        menu=self.pin_menu()
+        menu.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
+        menu.popup(e.globalPos())
 
     def original_size(self):
-        self.scale=1
-        self.refresh()
+        self.zoom(100)
 
     def flip(self,horizontal):
         self.original=QPixmap.fromImage(self.original.toImage().mirrored(horizontal,not horizontal))
         self.refresh()
 
     def save(self):
-        path=choose_save_path(self,'保存贴图','轻截贴图')
+        path=choose_save_path(self,'保存贴图')
         if path:
             if self.original.save(path,'PNG'):remember_saved_file(path)
             else:QMessageBox.warning(self,'保存失败','无法写入图片。')
 
     def closeEvent(self,event):
         self.closed_by_user=True
-        if self.controller:self.controller.last_pin=self.original.copy()
+        if self.controller:
+            self.controller.last_pin=self.original
+            pins=getattr(self.controller,'pins',[])
+            if self in pins:pins.remove(self)
         event.accept()
 
     def open_text(self):
@@ -1009,7 +1203,7 @@ class Pin(QLabel):
 
     def open_translation(self):
         from translation_popup import TranslationPopup
-        popup=TranslationPopup(self.original,self.geometry())
+        popup=TranslationPopup(self.original,self.image_rect().translated(self.pos()))
         self.translation_popup=popup
         popup.start()
 
@@ -1042,7 +1236,7 @@ class Editor(QMainWindow):
         self.addToolBar(second)
         second.addAction('复制  Enter', self.copy)
         second.addAction('另存为  Ctrl+S', self.save)
-        second.addAction('置顶贴图', self.pin)
+        second.addAction('贴图', self.pin)
         second.addAction(lucide('scan-letter-a'),'文字识别',self.text)
         second.addAction(lucide('languages'),'翻译',self.translation)
         self.options=AnnotationOptions(self)
@@ -1181,10 +1375,10 @@ class Overlay(BasicOverlay):
         self.mode='选区'
         self.actions={}
         self.bar=QToolBar(self)
-        self.bar.setStyleSheet(TOOLBAR_STYLE)
+        themed_style(self.bar,TOOLBAR_STYLE,DARK_TOOLBAR_STYLE)
         self.bar.setIconSize(QSize(20,20))
         self.bar.setMovable(False)
-        self.bar.addAction(lucide('grip-vertical','#000000',14),'移动选区',lambda:self.tool('选区'))
+        self.bar.addAction(lucide('grip-vertical',size=14),'移动选区',lambda:self.tool('选区'))
         from PySide6.QtWidgets import QToolButton
         def group(items):
             name,svg=items[0]
@@ -1205,7 +1399,7 @@ class Overlay(BasicOverlay):
         group([('马赛克','pixel-mosaic')])
         self.bar.addAction(lucide('eraser'),'清除所有标注 Ctrl+Shift+Z',self.clear_marks)
         self.bar.addSeparator()
-        for svg,tip,fn in [('scroll-capture','滚动长截图 L',lambda:self.session('scroll')),('video','静音录屏 G',lambda:self.session('video')),('scan-letter-a','文字识别 Shift+C',self.ocr),('languages','翻译（联网发送文字）',self.translate_popup),('pin','贴图 Ctrl+T',self.pin),('download','保存',self.save),('x','取消 Esc',lambda:self.cancelled.emit()),('copy','复制 Enter / Ctrl+C',self.finish)]:
+        for svg,tip,fn in [('scroll-capture','滚动长截图 L',lambda:self.session('scroll')),('video','静音录屏 G',lambda:self.session('video')),('scan-letter-a','文字识别 Shift+C',self.ocr),('languages','翻译（联网发送文字）',self.translate_popup),('pin','贴图到桌面 Ctrl+T',self.pin),('download','保存',self.save),('x','取消 Esc',lambda:self.cancelled.emit()),('copy','复制 Enter / Ctrl+C',self.finish)]:
             a=self.bar.addAction(lucide(svg),tip)
             a.setToolTip(tip)
             a.triggered.connect(fn)
@@ -1232,7 +1426,7 @@ class Overlay(BasicOverlay):
         hint_layout.setContentsMargins(12,12,12,12)
         hint_layout.setHorizontalSpacing(12)
         hint_layout.setVerticalSpacing(8)
-        for row,(key,label) in enumerate([('L','滚动长截图'),('G','录制视频'),('Shift+C','识别选区文字'),('Ctrl+T','置顶贴图'),('Ctrl+Shift+Z','清除所有标注'),('Enter / Ctrl+C','复制截图'),('Esc','取消截图')]):
+        for row,(key,label) in enumerate([('L','滚动长截图'),('G','录制视频'),('Shift+C','识别选区文字'),('Ctrl+T','贴图到桌面'),('Ctrl+Shift+Z','清除所有标注'),('Enter / Ctrl+C','复制截图'),('Esc','取消截图')]):
             key_label=QLabel(key)
             key_label.setObjectName('key')
             key_label.setAlignment(Qt.AlignmentFlag.AlignCenter)
@@ -1707,10 +1901,12 @@ class Overlay(BasicOverlay):
             self.canvas.update()
 
     def pin(self):
-        if self.canvas and self.controller:
-            pix=self.canvas.pixmap()
+        source=self.copy_source()
+        if source is not None and self.controller:
+            pix=source.canvas.pixmap()
+            anchor=source.rect_selected.translated(source.screen_ref.geometry().topLeft())
             self.controller.clear_overlays()
-            self.controller.pin(pix)
+            self.controller.pin(pix,anchor)
 
     def save(self,quick=False):
         if not self.canvas:return
@@ -1889,7 +2085,7 @@ class Hotkeys(QAbstractNativeEventFilter):
                 if msg.wParam==101:
                     QTimer.singleShot(0,self.controller.toggle_window_detection)
                     return True,0
-                fn={1:self.controller.capture,2:self.controller.clip_pin,3:self.controller.text_only,4:self.controller.restore_pin,5:self.controller.close_pins,6:self.controller.toggle_pins,7:self.controller.delayed_capture}.get(msg.wParam)
+                fn={1:self.controller.capture,2:self.controller.clip_pin,3:self.controller.text_only,4:self.controller.restore_pin,5:self.controller.close_pins,6:self.controller.toggle_pins,7:self.controller.delayed_capture,9:self.controller.unlock_pins}.get(msg.wParam)
                 if fn:
                     QTimer.singleShot(0,fn)
                     return True,0
@@ -1971,7 +2167,7 @@ class Home(QMainWindow):
     def rebuild_tray(self):
         from settings_ui import ACTION_NAMES
         menu=QMenu()
-        funcs={1:self.capture,2:self.clip_pin,3:self.text_only,4:self.restore_pin,5:self.close_pins,6:self.toggle_pins,7:self.delayed_capture,8:self.toggle_window_detection}
+        funcs={1:self.capture,2:self.clip_pin,3:self.text_only,4:self.restore_pin,5:self.close_pins,6:self.toggle_pins,7:self.delayed_capture,8:self.toggle_window_detection,9:self.unlock_pins}
         for n,name in ACTION_NAMES.items():
             sequence=keys()[n]
             menu.addAction(name+('    '+sequence if sequence else ''),funcs[n])
@@ -1993,8 +2189,11 @@ class Home(QMainWindow):
     def restore_pin(self):
         if self.last_pin is not None:self.pin(self.last_pin)
 
+    def unlock_pins(self):
+        for pin in self.pins:pin.set_passthrough(False)
+
     def close_pins(self):
-        for pin in self.pins:
+        for pin in list(self.pins):
             if not pin.closed_by_user:pin.close()
 
     def toggle_pins(self):
@@ -2118,8 +2317,8 @@ class Home(QMainWindow):
         self.editors.append(editor)
         editor.show()
 
-    def pin(self,pix):
-        pin=Pin(pix,self)
+    def pin(self,pix,anchor=None):
+        pin=Pin(pix,self,anchor)
         self.pins.append(pin)
         if flag('pin/copy',False):QApplication.clipboard().setPixmap(pix)
 
@@ -2160,11 +2359,10 @@ def main():
             (output/'element-test-error.txt').write_text(traceback.format_exc(),encoding='utf-8')
             return
     app=QApplication(sys.argv)
-    from theme import TooltipStyle
     app.setStyle(TooltipStyle())
     app.setApplicationName('LightSnip')
     app.setOrganizationName('LightSnip')
-    app.setStyleSheet(LIGHT_STYLE)
+    apply_appearance(str(preferences().value(THEME_KEY,SYSTEM_THEME)))
     app.setWindowIcon(icon())
     app.setQuitOnLastWindowClosed(False)
     if '--self-test' in sys.argv:
@@ -2218,7 +2416,6 @@ def main():
             client.deleteLater()
             if command!=b'background':home.show_settings()
     server.newConnection.connect(show_existing)
-    app.setStyleSheet(LIGHT_STYLE)
     if '--autostart' not in sys.argv and flag('system/show_settings',True):home.show_settings()
     sys.exit(app.exec())
 

@@ -35,6 +35,10 @@
 
 ![马赛克画笔沿路径涂抹，并支持笔刷粗细和颗粒大小调节](docs/images/mosaic-brush.png)
 
+## v0.49 桌面贴图
+
+贴图常显细蓝边框和淡外阴影，悬停显示置顶与关闭按钮。支持四角缩放、透明度调整和鼠标穿透。
+
 ## v0.44 长截图改进
 
 框选后按 **L**，选择向下、向右、向上或向左，再点击「自动滚动截图」。滚动和拼接同时进行，速度随实际内容位移调整；再次点击可停止，画面不再滚动时自动停止。复制或保存前会补齐最后的滚动内容。
@@ -43,7 +47,7 @@
 
 ## 下载与开始使用
 
-1. 到 [Releases](https://github.com/ZiP1824/LightSnip/releases/latest) 下载 `LightSnip-v0.44-windows-x64.zip`。
+1. 到 [Releases](https://github.com/ZiP1824/LightSnip/releases/latest) 下载 `LightSnip-v0.49-windows-x64.zip`。
 2. 解压整个 `LightSnip` 文件夹，运行 `LightSnip.exe`。
 3. 默认按 **Ctrl+Shift+1** 开始截图，框选后标注、复制或保存。
 
